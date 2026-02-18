@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Chabot Space - Quantum Orbit Final</title>
+    <style>
+        body { margin: 0; background: #020005; overflow: hidden; font-family: 'Courier New', monospace; }
+        #ui-layer { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 100; }
+        .hud-label {
+            position: absolute; border-left: 4px solid #0ff; background: rgba(0, 10, 20, 0.9);
+            color: #0ff; padding: 12px; font-size: 13px; min-width: 180px; display: none;
+            box-shadow: 0 0 20px rgba(0,255,255,0.2); backdrop-filter: blur(4px);
+        }
+        .hud-line { position: absolute; height: 1px; background: #0ff; transform-origin: left center; display: none; opacity: 0.5; }
+    </style>
+</head>
+<body>
+    <div id="ui-layer">
+        <div id="info-box" class="hud-label">
+            <div id="info-title" style="font-weight:bold; border-bottom:1px solid #0ff; margin-bottom:5px;"></div>
+            <div id="info-desc"></div>
+        </div>
+        <div id="info-line" class="hud-line"></div>
+    </div>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module">
+        import * as THREE from 'three';
+
+        const socket = io();
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 1, 100000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        document.body.appendChild(renderer.domElement);
+
+        const cursors = {}, planets = [], surfaceGroup = new THREE.Group();
+        let earthClouds, stars, nebula;
+        let isOnSurface = false;
+        scene.add(surfaceGroup);
+
+        // --- SPACE LIGHTING ---
+        const sunLight = new THREE.DirectionalLight(0xffffff, 3);
+        sunLight.position.set(5000, 2000, 5000);
+        scene.add(sunLight);
+        scene.add(new THREE.AmbientLight(0x202040, 0.8));
+
+        // --- GALACTIC BACKGROUND ---
+        const nebulaGeo = new THREE.IcosahedronGeometry(15000, 4);
+        const nebulaMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, transparent: true, opacity: 0.15, blending: THREE.AdditiveBlending });
+        const colors = [];
+        const pos = nebulaGeo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+            const c = new THREE.Color().setHSL(pos.getX(i) > 0 ? 0.7 : 0.6, 0.6, 0.2);
+            colors.push(c.r, c.g, c.b);
+        }
+        nebulaGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        nebula = new THREE.Mesh(nebulaGeo, nebulaMat);
+        scene.add(nebula);
+
+        const starGeo = new THREE.BufferGeometry();
+        const sPos = [], sCols = [];
+        for(let i=0; i<30000; i++) {
+            sPos.push(THREE.MathUtils.randFloatSpread(60000), THREE.MathUtils.randFloatSpread(60000), THREE.MathUtils.randFloatSpread(60000));
+            const c = new THREE.Color().setHSL(Math.random(), 0.1, 0.9);
+            sCols.push(c.r, c.g, c.b);
+        }
+        starGeo.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
+        starGeo.setAttribute('color', new THREE.Float32BufferAttribute(sCols, 3));
+        stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ vertexColors: true, size: 1.5 }));
+        scene.add(stars);
+
+        // --- PLANET GENERATOR ---
+        function createPlanet(config, isDiscovery = false) {
+            const group = new THREE.Group();
+            const radius = isDiscovery ? 25 : (config.size || 50);
+            let color = config.color || 0x887766;
+            if (config.name === "Earth") color = 0x1144ff;
+            if (config.type === "ice") color = 0x00f2ff;
+            if (config.type === "gas") color = 0xffaa33;
+
+            const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 64, 64), new THREE.MeshStandardMaterial({ color, roughness: 0.8 }));
+            group.add(mesh);
+
+            if (config.name === "Earth") {
+                earthClouds = new THREE.Mesh(new THREE.SphereGeometry(radius + 4, 64, 64), new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.3 }));
+                group.add(earthClouds);
+            }
+            if (config.type === "gas") {
+                const r = new THREE.Mesh(new THREE.RingGeometry(radius*1.6, radius*2.5, 64), new THREE.MeshBasicMaterial({ color: 0xaa9988, side: THREE.DoubleSide, transparent: true, opacity: 0.3 }));
+                r.rotation.x = Math.PI/2.5; group.add(r);
+            }
+
+            group.position.set(config.x, config.y, config.z);
+            scene.add(group);
+            const data = { mesh: group, ...config, radius };
+            planets.push(data);
+            if(isDiscovery) setTimeout(() => { scene.remove(group); planets.splice(planets.indexOf(data), 1); }, 30000);
+            return data;
+        }
+
+        createPlanet({ name: "Earth", x: -200, y: -300, z: 200, size: 280, type: "ice", desc: "HOME PLANET\nStatus: Secure" });
+        createPlanet({ name: "Mars", x: 1400, y: 400, z: -1800, type: "rock", size: 70, desc: "RED PLANET\nStatus: Scanning" });
+        createPlanet({ name: "Jupiter", x: -1800, y: 800, z: -4000, type: "gas", size: 200, desc: "GAS GIANT\nStatus: Distant" });
+
+        camera.position.set(0, 0, 2200);
+
+        // --- UI ELEMENTS ---
+        const infoBox = document.getElementById('info-box');
+        const infoLine = document.getElementById('info-line');
+
+        // --- CORE FUNCTIONS ---
+        function enterSurface(p) {
+            isOnSurface = true;
+            stars.visible = nebula.visible = false;
+            planets.forEach(pl => pl.mesh.visible = false);
+            Object.values(cursors).forEach(c => c.visible = false);
+            
+            const detail = 120;
+            const groundGeo = new THREE.PlaneGeometry(10000, 10000, detail, detail);
+            const v = groundGeo.attributes.position.array;
+            for(let i=0; i < v.length; i += 3) {
+                v[i+2] = (Math.sin(v[i]/300) * Math.cos(v[i+1]/300) * 180); 
+            }
+            groundGeo.computeVertexNormals();
+
+            const color = p.type === 'ice' ? 0xaaffff : (p.type === 'gas' ? 0xff8800 : 0x775544);
+            const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({ color, flatShading: true }));
+            ground.rotation.x = -Math.PI/2;
+            surfaceGroup.add(ground);
+            
+            scene.fog = new THREE.FogExp2(color, 0.0004);
+            renderer.setClearColor(color);
+            camera.position.set(0, 2000, 0); // Start high for drop
+        }
+
+        function exitSurface() {
+            isOnSurface = false;
+            surfaceGroup.clear();
+            scene.fog = null;
+            renderer.setClearColor(0x000000);
+            stars.visible = nebula.visible = true;
+            planets.forEach(pl => pl.mesh.visible = true);
+            Object.values(cursors).forEach(c => c.visible = true);
+            camera.position.set(0, 0, 2200);
+            camera.rotation.set(0,0,0);
+        }
+
+        // --- SOCKETS ---
+        socket.on('movement', (data) => {
+            if(!cursors[data.id]) {
+                cursors[data.id] = new THREE.Mesh(new THREE.RingGeometry(55, 62, 32), new THREE.MeshBasicMaterial({ color: data.color, depthTest: false }));
+                cursors[data.id].renderOrder = 999;
+                scene.add(cursors[data.id]);
+            }
+            const tx = (data.alpha - 180) * 26, ty = (data.beta) * 26;
+
+            if(!isOnSurface) {
+                cursors[data.id].position.lerp(new THREE.Vector3(tx, ty, 1200), 0.2);
+                // Hover Check
+                const hovered = planets.find(p => p.mesh.position.distanceTo(new THREE.Vector3(tx, ty, 0)) < 700);
+                if(hovered) {
+                    const vector = hovered.mesh.position.clone().project(camera);
+                    const x = (vector.x * 0.5 + 0.5) * window.innerWidth;
+                    const y = -(vector.y * 0.5 - 0.5) * window.innerHeight;
+                    infoBox.style.display = 'block'; infoLine.style.display = 'block';
+                    infoBox.style.left = (x+80)+'px'; infoBox.style.top = (y-80)+'px';
+                    document.getElementById('info-title').innerText = hovered.name.toUpperCase();
+                    document.getElementById('info-desc').innerText = hovered.desc;
+                    infoLine.style.left = x+'px'; infoLine.style.top = y+'px';
+                    infoLine.style.width = '100px'; infoLine.style.transform = `rotate(-35deg)`;
+                } else { infoBox.style.display = 'none'; infoLine.style.display = 'none'; }
+            } else {
+                camera.rotation.y = -(data.alpha - 180) * (Math.PI/180);
+                camera.rotation.x = (data.beta) * (Math.PI/180);
+            }
+        });
+
+        socket.on('spawn-planet', (data) => {
+            const c = cursors[data.id];
+            if(c && !isOnSurface) {
+                createPlanet({ type: data.type, x: c.position.x, y: c.position.y, z: -800, name: "Probe Discovery", desc: "NEW WORLD\nStatus: Unexplored" }, true);
+            }
+        });
+
+        socket.on('teleport', (data) => {
+            if(isOnSurface) { exitSurface(); return; }
+            const c = cursors[data.id];
+            if(!c) return;
+            const target = planets.find(p => p.mesh.position.distanceTo(new THREE.Vector3(c.position.x, c.position.y, 0)) < 800);
+            if(target) enterSurface(target);
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(!isOnSurface) {
+                stars.rotation.y += 0.0001;
+                if(earthClouds) earthClouds.rotation.y += 0.001;
+                planets.forEach(p => p.mesh.rotation.y += 0.001);
+            } else if(camera.position.y > 65) {
+                camera.position.y -= (camera.position.y - 60) * 0.05;
+            }
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <style>
+        body { background: #050505; color: #0ff; font-family: 'Courier New', monospace; text-align: center; padding: 20px; overflow: hidden; touch-action: none; }
+        .btn { display: block; width: 100%; padding: 20px; margin: 10px 0; background: none; border: 2px solid #0ff; color: #0ff; border-radius: 10px; font-weight: bold; font-size: 1rem; }
+        #teleport { border-color: #0f4; color: #0f4; }
+        #spawn { border-color: #f0f; color: #f0f; }
+        select { width: 100%; padding: 15px; background: #111; color: white; border: 1px solid #444; border-radius: 8px; margin-bottom: 10px; }
+        #ui { display: none; }
+        #status-bar { font-size: 12px; margin-bottom: 20px; letter-spacing: 2px; color: #555; }
+    </style>
+</head>
+<body>
+    <div id="status-bar">SYSTEMS OFFLINE</div>
+    <button class="btn" id="start">INITIALIZE LINK</button>
+
+    <div id="ui">
+        <select id="type">
+            <option value="rock">ROCKY EXOPLANET</option>
+            <option value="ice">FROZEN WORLD</option>
+            <option value="gas">GAS GIANT</option>
+        </select>
+        <button class="btn" id="spawn">SEND SCANNER PROBE</button>
+        <button class="btn" id="teleport">TELEPORT TO TARGET</button>
+        <div id="scanner" style="display:none; font-size:10px; text-align:left; margin-top:20px; color:#0f4; border:1px solid #0f4; padding:10px;">
+            > ANALYZING TERRAIN...<br>
+            > ATMOSPHERE: DETECTED<br>
+            > GRAVITY: STABLE
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        const myColor = '#' + Math.floor(Math.random()*16777215).toString(16);
+        let onSurface = false;
+
+        document.getElementById('start').onclick = function() {
+            this.style.display = 'none';
+            document.getElementById('ui').style.display = 'block';
+            document.getElementById('status-bar').innerText = "LINK ACTIVE";
+            document.getElementById('status-bar').style.color = "#0ff";
+            
+            if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+                DeviceOrientationEvent.requestPermission().then(res => {
+                    if(res === 'granted') window.addEventListener('deviceorientation', move);
+                });
+            } else {
+                window.addEventListener('deviceorientation', move);
+            }
+        };
+
+        function move(e) {
+            socket.emit('movement', { alpha: e.alpha, beta: e.beta, color: myColor });
+        }
+
+        document.getElementById('spawn').onclick = () => {
+            socket.emit('spawn-planet', { type: document.getElementById('type').value });
+        };
+
+        document.getElementById('teleport').onclick = function() {
+            socket.emit('teleport', { id: socket.id });
+            onSurface = !onSurface;
+            this.innerText = onSurface ? "EXTRACT TO ORBIT" : "TELEPORT TO TARGET";
+            document.getElementById('scanner').style.display = onSurface ? "block" : "none";
+            document.getElementById('status-bar').innerText = onSurface ? "SURFACE OP" : "LINK ACTIVE";
+        };
+    </script>
+</body>
+</html>
